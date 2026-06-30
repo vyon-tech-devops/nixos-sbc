@@ -1,29 +1,31 @@
 Generate Persistent MAC Addr from CPU UID
 
-BananaPi R3 devices lack an assigned UAA MAC, and therefor on each boot
+BananaPi R4 devices lack an assigned UAA MAC, and therefore on each boot
 Linux generates a new MAC address at random.  This is not good for the user,
 resulting in IPv4 and IPv6 addressess changing on every boot.
 
 Use the system CPU ID to give us a stable but unique set of bytes that we then
 hash to get more bytes.  We hash the hash when we need more bytes.
 
+Note: upstream u-boot (commit "treewide: Remove empty board_init() function
+from all boards") removed the empty board_init() that an earlier version of
+this patch anchored on.  board_late_init() is now inserted directly after the
+file header, and is invoked because CONFIG_BOARD_LATE_INIT is enabled in the
+board's extraConfig.  The ethaddr helpers (eth_env_set_enetaddr_by_index,
+is_valid_ethaddr) moved from <net.h> to <net-common.h> in recent u-boot.
+
 diff --git a/board/mediatek/mt7988/mt7988_rfb.c b/board/mediatek/mt7988/mt7988_rfb.c
-index 846c715ca05..b1a6d11f77d 100644
 --- a/board/mediatek/mt7988/mt7988_rfb.c
 +++ b/board/mediatek/mt7988/mt7988_rfb.c
-@@ -4,7 +4,72 @@
+@@ -4,3 +4,68 @@
   * Author: Sam Shih <sam.shih@mediatek.com>
   */
- 
+
 +#include <mapmem.h>
 +#include <hash.h>
 +#include <u-boot/sha1.h>
-+#include <net.h>
-+
- int board_init(void)
- {
- 	return 0;
- }
++#include <net-common.h>
++#include <string.h>
 +
 +int board_late_init(void)
 +{

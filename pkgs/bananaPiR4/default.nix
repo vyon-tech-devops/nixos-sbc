@@ -8,48 +8,46 @@
   pkg-config,
   ubootTools,
   linuxKernel,
-  linux_6_17,
+  linux_7_1,
   lib,
   which,
   python3,
-  fetchpatch2,
   ...
 }: rec {
-  ubootBananaPiR4 =
-    buildSBCUBoot {
-      defconfig = "mt7988_sd_rfb_defconfig";
-      extraMeta.platforms = ["aarch64-linux"];
-      extraNativeBuildInputs = [pkg-config ncurses armTrustedFirmwareTools];
-      extraPatches = [
-        ./mt7988-persistent-mac-from-cpu-uid.patch
-      ];
-      postPatch = ''
-        cp ${./mt7988-nixos.env} board/mediatek/mt7988/mt7988-nixos.env
-        # Should include via CONFIG_DEVICE_TREE_INCLUDES, but regression in
-        # makefile is causing issues.
-        # Regression caused by a958988b62eb9ad33c0f41b4482cfbba4aa71564.
-        #
-        # For now, work around issue by copying dtsi into tree and referencing
-        # it in extraConfig using the relative path.
-        cp ${./mt7988-mmcboot.dtsi} arch/arm/dts/nixos-mmcboot.dtsi
-      '';
-      extraConfig = ''
-        CONFIG_ENV_SOURCE_FILE="mt7988-nixos"
-        # Unessessary as it's not actually used anywhere, value copied verbatum into env
-        CONFIG_DEFAULT_FDT_FILE="mediatek/mt7988a-bananapi-bpi-r4.dtb"
-        # Big kernels
-        CONFIG_SYS_BOOTM_LEN=0x6000000
-        # The following are used in the tooling to fixup MAC addresses
-        CONFIG_BOARD_LATE_INIT=y
-        CONFIG_SHA1=y
-      '';
-      postBuild = ''
-        fiptool create --soc-fw ${armTrustedFirmwareMT7988}/bl31.bin --nt-fw u-boot.bin fip.bin
-        cp ${armTrustedFirmwareMT7988}/bl2.img bl2.img
-      '';
-      # FIXME: Should bl2 bundle here?
-      filesToInstall = ["bl2.img" "fip.bin"];
-    };
+  ubootBananaPiR4 = buildSBCUBoot {
+    defconfig = "mt7988_sd_rfb_defconfig";
+    extraMeta.platforms = ["aarch64-linux"];
+    extraNativeBuildInputs = [pkg-config ncurses armTrustedFirmwareTools];
+    extraPatches = [
+      ./mt7988-persistent-mac-from-cpu-uid.patch
+    ];
+    postPatch = ''
+      cp ${./mt7988-nixos.env} board/mediatek/mt7988/mt7988-nixos.env
+      # Should include via CONFIG_DEVICE_TREE_INCLUDES, but regression in
+      # makefile is causing issues.
+      # Regression caused by a958988b62eb9ad33c0f41b4482cfbba4aa71564.
+      #
+      # For now, work around issue by copying dtsi into tree and referencing
+      # it in extraConfig using the relative path.
+      cp ${./mt7988-mmcboot.dtsi} arch/arm/dts/nixos-mmcboot.dtsi
+    '';
+    extraConfig = ''
+      CONFIG_ENV_SOURCE_FILE="mt7988-nixos"
+      # Unessessary as it's not actually used anywhere, value copied verbatum into env
+      CONFIG_DEFAULT_FDT_FILE="mediatek/mt7988a-bananapi-bpi-r4.dtb"
+      # Big kernels
+      CONFIG_SYS_BOOTM_LEN=0x6000000
+      # The following are used in the tooling to fixup MAC addresses
+      CONFIG_BOARD_LATE_INIT=y
+      CONFIG_SHA1=y
+    '';
+    postBuild = ''
+      fiptool create --soc-fw ${armTrustedFirmwareMT7988}/bl31.bin --nt-fw u-boot.bin fip.bin
+      cp ${armTrustedFirmwareMT7988}/bl2.img bl2.img
+    '';
+    # FIXME: Should bl2 bundle here?
+    filesToInstall = ["bl2.img" "fip.bin"];
+  };
 
   armTrustedFirmwareMT7988 =
     (buildArmTrustedFirmware rec {
@@ -70,8 +68,7 @@
       nativeBuildInputs = oldAttrs.nativeBuildInputs ++ [dtc ubootTools which python3];
     });
 
-
-  linuxPackages_frankw_6_17_bananaPiR4 = linuxKernel.packagesFor (linux_6_17.override {
+  linuxPackages_7_1_bananaPiR4 = linuxKernel.packagesFor (linux_7_1.override {
     autoModules = false;
 
     ignoreConfigErrors = true;
@@ -87,6 +84,30 @@
       EROFS_FS_ZIP_DEFLATE = yes;
       EROFS_FS_ZIP_ZSTD = yes;
       EROFS_FS_PCPU_KTHREAD = yes;
+
+      # Modules required by the default NixOS initrd.  Because autoModules is
+      # disabled, anything the initrd/stage-1 expects must be built explicitly,
+      # otherwise the "modules-shrunk" step aborts with "FATAL: Module X not
+      # found".  These mirror the kernelModules / availableKernelModules that
+      # nixpkgs' initrd machinery (btrfs, EROFS, cryptsetup, EFI) pulls in on
+      # nixos-26.05.
+      # NVMe (root device), EFI vars, and the crypto hashes the initrd uses.
+      # The systemd initrd pulls these in by their crypto-API module names
+      # (blake2b-256, sha256, crc32c, xxhash64); xxhash64 is the MODULE_ALIAS
+      # of CRYPTO_XXHASH, so that is the symbol that must be built (not the
+      # bare XXHASH library).
+      NVME_CORE = module;
+      BLK_DEV_NVME = module;
+      EFIVAR_FS = module;
+      CRYPTO_BLAKE2B = module;
+      CRYPTO_SHA256 = module;
+      CRYPTO_CRC32C = module;
+      CRYPTO_XXHASH = module;
+      # Wireless subsystem (cfg80211/rfkill) and the legacy MII shim, both
+      # listed in the board's boot.initrd kernelModules.
+      CFG80211 = module;
+      RFKILL = module;
+      MII = module;
 
       # Disable extremely unlikely features to reduce build storage requirements and time.
       FB = lib.mkForce no;
@@ -246,22 +267,59 @@
 
       XFRM_USER = module;
       NFT_XFRM = module;
+
+      # MT7988 SoC support.  Upstream Linux 7.1 ships full device-tree and
+      # driver support for the MT7988A / BananaPi R4 (ethernet, switch, PCIe,
+      # clocks, pinctrl, thermal), so no vendor kernel is required here.
+      # These symbols mirror the curated set used by bananaPiR3, adapted for
+      # the MT7988.  autoModules is disabled, so anything the board needs to
+      # boot must be listed explicitly below.
+      ARCH_MEDIATEK = yes;
+
+      # SRAM (memory region used by the ethernet/PCS driver on MT7988).
+      SRAM = yes;
+
+      # PCIe (the bpi-r4 exposes four PCIe root ports).  The MediaTek PCIe
+      # controllers are tristate and cannot be built-in under this config
+      # (their dependencies resolve to modules), so build them as modules.
+      PCIE_MEDIATEK = module;
+      PCIE_MEDIATEK_GEN3 = module;
+
+      # SD/eMMC
+      MTD_NAND_ECC_MEDIATEK = module;
+
+      # Net: ethernet MAC + the built-in MT7530 switch.
+      # The MediaTek ethernet MAC, STAR EMAC, PCS and PHY drivers are tristate
+      # and, like the DSA switch subtree, cannot be built-in under this config
+      # (NET_DSA also depends on HSR, which is itself a module).  Building the
+      # whole net driver set as modules avoids the ordering/dependency issues
+      # that an earlier vendor patch worked around; the drivers are not needed
+      # to boot from the SD card.  This mirrors how upstream arm64 defconfig
+      # enables them (=m).
+      BRIDGE = yes;
+      NET_DSA = module;
+      NET_DSA_TAG_MTK = module;
+      NET_DSA_MT7530 = module;
+      NET_DSA_MT7530_MMIO = module;
+      NET_VENDOR_MEDIATEK = yes;
+      PCS_MTK_LYNXI = module;
+      NET_MEDIATEK_SOC = module;
+      NET_MEDIATEK_STAR_EMAC = module;
+      MEDIATEK_GE_PHY = module;
+
+      # Pinctrl / clocks / thermal / watchdog.
+      EINT_MTK = yes;
+      PINCTRL_MTK = yes;
+      PINCTRL_MT7988 = yes;
+      COMMON_CLK_MEDIATEK = yes;
+      COMMON_CLK_MEDIATEK_FHCTL = yes;
+      COMMON_CLK_MT7988 = module;
+      MTK_THERMAL = yes;
+      MTK_SOC_THERMAL = yes;
+      MTK_LVTS_THERMAL = yes;
+      MEDIATEK_WATCHDOG = yes;
     };
-
-    kernelPatches = import ./kernel_patches.nix {
-      inherit fetchpatch2;
-    };
-
-    argsOverride = {
-      version = "${linux_6_17.version}-bpi-r4";
-      modDirVersion = "${linux_6_17.version}-bpi-r4";
-      ignoreConfigErrors = true;
-    };
-
-    defconfig = "mt7988a_bpi-r4_defconfig";
-
-    extraMeta.vendorKernel = true;
   });
 
-  linuxPackages_frankw_latest_bananaPiR4 = linuxPackages_frankw_6_17_bananaPiR4;
+  linuxPackages_latest_bananaPiR4 = linuxPackages_7_1_bananaPiR4;
 }

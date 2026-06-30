@@ -53,8 +53,10 @@
       };
     };
 
-    # Custom kernel is required as bpi-r4 does not have enough upstream support.
-    boot.kernelPackages = sbcPkgs.linuxPackages_frankw_latest_bananaPiR4;
+    # Upstream Linux 7.1 has full MT7988 / bpi-r4 support (device-tree,
+    # ethernet, switch, PCIe), so no vendor kernel is required.  mkDefault lets
+    # a downstream configuration override this if needed.
+    boot.kernelPackages = lib.mkDefault sbcPkgs.linuxPackages_latest_bananaPiR4;
 
     boot.kernelParams = [
       # keep boot clocks on
