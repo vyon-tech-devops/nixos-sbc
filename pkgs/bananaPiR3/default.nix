@@ -6,7 +6,7 @@
   fetchFromGitHub,
   lib,
   linuxKernel,
-  linux_6_16,
+  linux_7_1,
   ncurses,
   pkg-config,
   ubootTools,
@@ -70,39 +70,18 @@
       nativeBuildInputs = oldAttrs.nativeBuildInputs ++ [dtc ubootTools which python3];
     });
 
-  linuxPackages_6_16_bananaPiR3 = linuxKernel.packagesFor (linux_6_16.override {
+  linuxPackages_7_1_bananaPiR3 = linuxKernel.packagesFor (linux_7_1.override {
     kernelPatches = [
-      {
-        # Cold boot PCIe/NVMe have stability issues.
-        # See: https://forum.banana-pi.org/t/bpi-r3-problem-with-pcie/15152
-        #
-        # FrankW's first patch added a 100ms sleep, this was rejected upstream.
-        # Jianjun posted a patch to the forum for testing, and it appears to me
-        # to have accidentally missed a write to the registers between the two
-        # sleeps.  This version is modified to include the write, and results
-        # in the PCI bridge appearing reliably, but not the NVMe device.
-        #
-        # Without this patch, the PCI bridge is not present, and rescan does
-        # not discover it.  Removing the bridge and then rescanning repeatably
-        # gets the NVMe working on cold-boot.
-        name = "PCI: mediatek-gen3: handle PERST after reset";
-        patch = ./linux-mtk-pcie.patch;
-      }
       {
         # Prevent crashing due to missing rates in wifi data
         #
         # See: https://forum.banana-pi.org/t/bpi-r3-crash-in-sta-set-sinfo-0xa18/15290
         # https://github.com/openwrt/openwrt/issues/13198
+        #
+        # Still applies cleanly to 7.1 (offset ~90 lines) and is not yet fixed
+        # upstream, so keep it.
         name = "avoid-crashing-missing-band.patch";
         patch = ./780-avoid-crashing-missing-band.patch;
-      }
-      {
-        # CONFIG_HSR will get marked Y, but existing as M, blocks 
-        # CONFIG_NET_DSA from being built in.  So rip the line back
-        # out of defconfig so it can be selected later as Y as well.
-        name = "Make config ordering issue workaround";
-        patch = ./config_hsr_config_ordering.patch;
-
       }
     ];
 
@@ -114,23 +93,27 @@
       SOUND = no;
       INFINIBAND = lib.mkForce no;
 
-      # PCIe
-      PCIE_MEDIATEK = yes;
-      PCIE_MEDIATEK_GEN3 = yes;
+      # PCIe (tristate; built as modules to avoid the config-gen tristate-y
+      # resolution issue, matching upstream arm64 defconfig).
+      PCIE_MEDIATEK = module;
+      PCIE_MEDIATEK_GEN3 = module;
       # SD/eMMC
-      MTD_NAND_ECC_MEDIATEK = yes;
-      # Net
+      MTD_NAND_ECC_MEDIATEK = module;
+      # Net: ethernet MAC, the built-in MT7530 switch and the MediaTek PCS/PHY
+      # drivers are tristate and built as modules (NET_DSA depends on HSR, so
+      # the switch subtree cannot be built-in unless HSR is also y; modules
+      # sidestep that entirely).
       BRIDGE = yes;
       HSR = yes;
-      NET_DSA = yes;
-      NET_DSA_TAG_MTK = yes;
-      NET_DSA_MT7530 = yes;
+      NET_DSA = module;
+      NET_DSA_TAG_MTK = module;
+      NET_DSA_MT7530 = module;
       NET_VENDOR_MEDIATEK = yes;
-      PCS_MTK_LYNXI = yes;
+      PCS_MTK_LYNXI = module;
       NET_MEDIATEK_SOC_WED = yes;
-      NET_MEDIATEK_SOC = yes;
-      NET_MEDIATEK_STAR_EMAC = yes;
-      MEDIATEK_GE_PHY = yes;
+      NET_MEDIATEK_SOC = module;
+      NET_MEDIATEK_STAR_EMAC = module;
+      MEDIATEK_GE_PHY = module;
       # WLAN
       WLAN = yes;
       WLAN_VENDOR_MEDIATEK = yes;
@@ -164,11 +147,11 @@
   request its addition.  Even if it has been explicitly disabled below it is likely
   there won't be an issue re-enabling it.
   */
-  linuxPackages_6_16_bananaPiR3_minimal = linuxKernel.packagesFor (linuxPackages_6_16_bananaPiR3.kernel.override {
+  linuxPackages_7_1_bananaPiR3_minimal = linuxKernel.packagesFor (linuxPackages_7_1_bananaPiR3.kernel.override {
     autoModules = false;
 
     structuredExtraConfig = with lib.kernel;
-      linuxPackages_6_16_bananaPiR3.kernel.structuredExtraConfig
+      linuxPackages_7_1_bananaPiR3.kernel.structuredExtraConfig
       // {
         ARCH_ACTIONS = no;
         ARCH_SUNXI = no;
@@ -249,6 +232,22 @@
         FPGA = no;
 
         AUTOFS_FS = module;
+
+        # Modules required by the default NixOS initrd.  Because autoModules is
+        # disabled here, anything the (systemd) initrd/stage-1 expects must be
+        # built explicitly, otherwise the modules-shrunk step aborts with
+        # "FATAL: Module X not found".  xxhash64 is the crypto-API alias of
+        # CRYPTO_XXHASH.
+        NVME_CORE = module;
+        BLK_DEV_NVME = module;
+        EFIVAR_FS = module;
+        CRYPTO_BLAKE2B = module;
+        CRYPTO_SHA256 = module;
+        CRYPTO_CRC32C = module;
+        CRYPTO_XXHASH = module;
+        CFG80211 = module;
+        RFKILL = module;
+        MII = module;
 
         # Used by system.etc.overlay.enable as part of a perl-less build.
         EROFS_FS = module;
@@ -498,6 +497,6 @@
         SFP = module;
         MDIO_I2C = module;
       };
-    });
-  linuxPackages_latest_bananaPiR3 = linuxPackages_6_16_bananaPiR3;
+  });
+  linuxPackages_latest_bananaPiR3 = linuxPackages_7_1_bananaPiR3;
 }

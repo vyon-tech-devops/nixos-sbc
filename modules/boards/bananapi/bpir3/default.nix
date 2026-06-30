@@ -79,17 +79,30 @@ in {
       }
     ];
 
-    boot.initrd.preDeviceCommands = lib.mkIf cfg.pcieFixup ''
-      if [ ! -d /sys/bus/pci/devices/0000:01:00.0 ]; then
-        if [ -d /sys/bus/pci/devices/0000:00:00.0 ]; then
-          # Remove PCI bridge, then rescan.  NVMe init crashes if PCI bridge not removed first
-          echo 1 > /sys/bus/pci/devices/0000:00:00.0/remove
-          # Rescan brings PCI root back and brings the NVMe device in.
-          echo 1 > /sys/bus/pci/rescan
-        else
-          info "PCIe bridge missing"
+    # Cold-boot PCIe fixup: some PCIe devices (e.g. NVMe) are not detected on
+    # the first boot.  Removing the PCI bridge and triggering a rescan brings
+    # them in.  On nixos-26.05 the systemd stage-1 initrd no longer accepts
+    # boot.initrd.preDeviceCommands, so this runs as an initrd systemd service
+    # instead, ordered before the devices are needed.
+    boot.initrd.systemd.services.pci-rescan = lib.mkIf cfg.pcieFixup {
+      description = "Rescan PCIe bus to detect cold-boot devices";
+      wantedBy = ["initrd.target"];
+      before = ["sysroot.mount"];
+      unitConfig.DefaultDependencies = false;
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
+      script = ''
+        if [ ! -d /sys/bus/pci/devices/0000:01:00.0 ]; then
+          if [ -d /sys/bus/pci/devices/0000:00:00.0 ]; then
+            # Remove PCI bridge, then rescan.  NVMe init crashes if PCI bridge not removed first
+            echo 1 > /sys/bus/pci/devices/0000:00:00.0/remove
+            # Rescan brings PCI root back and brings the NVMe device in.
+            echo 1 > /sys/bus/pci/rescan
+          fi
         fi
-      fi
-    '';
+      '';
+    };
   };
 }

@@ -12,9 +12,9 @@ in {
     (bananaPiR3)
     armTrustedFirmwareMT7986
     linuxPackages_latest_bananaPiR3
-    linuxPackages_6_16_bananaPiR3
+    linuxPackages_7_1_bananaPiR3
     ubootBananaPiR3
-    linuxPackages_6_16_bananaPiR3_minimal
+    linuxPackages_7_1_bananaPiR3_minimal
     ;
   inherit
     (bananaPiR4)
