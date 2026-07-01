@@ -78,5 +78,12 @@
         dtsFile = ./mt7988a-bananapi-bpi-r4-sd.dts;
       }
     ];
+
+    # The RJ-45 WAN port is MT7530 DSA switch port 0, exposed by the
+    # device-tree as the "wan" netdev.  Bring it up with DHCP by default so
+    # the board is reachable headlessly on first boot for bootstrap (this
+    # board has no HDMI/VGA).  mkDefault lets a downstream router config
+    # override this, e.g. a static WAN address or PPPoE.
+    networking.interfaces.wan.useDHCP = lib.mkDefault true;
   };
 }
