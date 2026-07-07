@@ -4,6 +4,7 @@
   buildSBCUBoot,
   dtc,
   fetchFromGitHub,
+  fetchurl,
   ncurses,
   pkg-config,
   ubootTools,
@@ -15,6 +16,16 @@
   ...
 }: rec {
   ubootBananaPiR4 = buildSBCUBoot {
+    # Pinned to the 2025.07 release: nixpkgs' default u-boot on the current
+    # pin is 2026.04, which regresses MT7988 boot (no LED, no serial output —
+    # fails before the kernel runs).  2025.07 is verified booting on hardware
+    # (matches nakato/nixos-sbc main, which boots with ATF 2.12 + this u-boot
+    # rev + the older net.h MAC patch below).  See info.md (Firmware).
+    version = "2025.07";
+    src = fetchurl {
+      url = "https://ftp.denx.de/pub/u-boot/u-boot-2025.07.tar.bz2";
+      hash = "sha256-D5M/bFpCaJW/MG6T5qxTxghw5LVM2lbZUhG+yZ5jvsc=";
+    };
     defconfig = "mt7988_sd_rfb_defconfig";
     extraMeta.platforms = ["aarch64-linux"];
     extraNativeBuildInputs = [pkg-config ncurses armTrustedFirmwareTools];
@@ -61,6 +72,9 @@
         owner = "mtk-openwrt";
         repo = "arm-trusted-firmware";
         # mtksoc HEAD 2025-03-12
+        # Verified booting on hardware (matches nakato/nixos-sbc main, which
+        # boots with this ATF rev + u-boot 2025.07).  ATF 2.12 is NOT the boot
+        # regression; see info.md (Firmware).
         rev = "e090770684e775711a624e68e0b28112227a4c38";
         hash = "sha256-VI5OB2nWdXUjkSuUXl/0yQN+/aJp9Jkt+hy7DlL+PMg=";
       };
@@ -268,57 +282,33 @@
       XFRM_USER = module;
       NFT_XFRM = module;
 
-      # MT7988 SoC support.  Upstream Linux 7.1 ships full device-tree and
-      # driver support for the MT7988A / BananaPi R4 (ethernet, switch, PCIe,
-      # clocks, pinctrl, thermal), so no vendor kernel is required here.
-      # These symbols mirror the curated set used by bananaPiR3, adapted for
-      # the MT7988.  autoModules is disabled, so anything the board needs to
-      # boot must be listed explicitly below.
-      ARCH_MEDIATEK = yes;
-
-      # SRAM (memory region used by the ethernet/PCS driver on MT7988).
-      SRAM = yes;
-
-      # PCIe (the bpi-r4 exposes four PCIe root ports).  The MediaTek PCIe
-      # controllers are tristate and cannot be built-in under this config
-      # (their dependencies resolve to modules), so build them as modules.
-      PCIE_MEDIATEK = module;
-      PCIE_MEDIATEK_GEN3 = module;
-
-      # SD/eMMC
-      MTD_NAND_ECC_MEDIATEK = module;
-
-      # Net: ethernet MAC + the built-in MT7530 switch.
-      # The MediaTek ethernet MAC, STAR EMAC, PCS and PHY drivers are tristate
-      # and, like the DSA switch subtree, cannot be built-in under this config
-      # (NET_DSA also depends on HSR, which is itself a module).  Building the
-      # whole net driver set as modules avoids the ordering/dependency issues
-      # that an earlier vendor patch worked around; the drivers are not needed
-      # to boot from the SD card.  This mirrors how upstream arm64 defconfig
-      # enables them (=m).
-      BRIDGE = yes;
-      NET_DSA = module;
-      NET_DSA_TAG_MTK = module;
-      NET_DSA_MT7530 = module;
-      NET_DSA_MT7530_MMIO = module;
-      NET_VENDOR_MEDIATEK = yes;
-      PCS_MTK_LYNXI = module;
-      NET_MEDIATEK_SOC = module;
-      NET_MEDIATEK_STAR_EMAC = module;
-      MEDIATEK_GE_PHY = module;
-
-      # Pinctrl / clocks / thermal / watchdog.
-      EINT_MTK = yes;
-      PINCTRL_MTK = yes;
-      PINCTRL_MT7988 = yes;
-      COMMON_CLK_MEDIATEK = yes;
-      COMMON_CLK_MEDIATEK_FHCTL = yes;
-      COMMON_CLK_MT7988 = module;
-      MTK_THERMAL = yes;
-      MTK_SOC_THERMAL = yes;
-      MTK_LVTS_THERMAL = yes;
-      MEDIATEK_WATCHDOG = yes;
+      # NOTE: MT7988 / bpi-r4 SoC support (clocks, mmc, pinctrl, power domains,
+      # thermal, watchdog, ethernet, PCIe) is provided by the frank-w
+      # BPI-Router-Linux 7.1-main tree (argsOverride.src below) and its
+      # mt7988a_bpi-r4_defconfig, which selects every boot-critical MT7988
+      # driver =y.  The upstream linux_7_1 generic arm64 defconfig does not
+      # build these built-in, so the frank-w tree + defconfig is used instead
+      # of reconstructing the =y set by hand here.  This structuredExtraConfig
+      # only layers the NixOS-side modules (btrfs/EROFS, netfilter, initrd
+      # prerequisites) on top of that defconfig — the same pattern the working
+      # 6.12 branch uses.  See modules/boards/bananapi/bpir4/info.md.
     };
+
+    argsOverride = {
+      src = fetchFromGitHub {
+        owner = "frank-w";
+        repo = "BPI-Router-Linux";
+        # 7.1-main HEAD 2026-06-29
+        rev = "2fbfa942f092e11ead08dab62b052f1786d08a9b";
+        hash = "sha256-VFBAtdb4hofbnpTohVPxoyW0zOtwatfSdsxOKPCRiNk=";
+      };
+      version = "7.1.0-bpi-r4";
+      modDirVersion = "7.1.0-bpi-r4";
+    };
+
+    defconfig = "mt7988a_bpi-r4_defconfig";
+
+    extraMeta.vendorKernel = true;
   });
 
   linuxPackages_latest_bananaPiR4 = linuxPackages_7_1_bananaPiR4;

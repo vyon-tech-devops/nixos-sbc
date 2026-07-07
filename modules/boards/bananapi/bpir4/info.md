@@ -2,9 +2,31 @@
 
 ## Status
 
-The board now uses the **upstream** Linux kernel (7.1) from nixpkgs.  The previous frank-w vendor kernel (`linuxPackages_frankw_*_bananaPiR4`) has been dropped: as of Linux 7.1 the MT7988A / bpi-r4 has full upstream support — device-tree (`mt7988a.dtsi`, `mt7988a-bananapi-bpi-r4.dts/.dtsi` and the SD/eMMC dtbos), the `mtk_eth` ethernet driver, the built-in `mt7530` switch driver, and PCIe are all mainline.
+The board uses the **frank-w vendor** Linux kernel (`BPI-Router-Linux`, branch `7.1-main`) built with frank-w's own `mt7988a_bpi-r4_defconfig`.  This is exposed as `linuxPackages_7_1_bananaPiR4` (alias `linuxPackages_latest_bananaPiR4`) and carries `extraMeta.vendorKernel = true`.  The `structuredExtraConfig` in `pkgs/bananaPiR4/default.nix` only layers NixOS-side modules (btrfs/EROFS, the netfilter/NFT/IP-set matrix, initrd prerequisites) on top of frank-w's defconfig — the same pattern the working `bpi-r4-linux-6.12.17` branch uses.
 
-The issues below were originally documented against a non-upstream 6.10 (and later 6.18 vendor) kernel.  Several upstream fixes landed between 6.18 and 7.1 that are relevant here — most notably a PCIe T-PHY device-tree fix (see the PCIe section).  The remaining items are **not yet verified on 7.1** and should be re-tested on hardware before treating them as resolved.
+The board boots with this configuration on hardware (verified: SD-card image reaches a usable NixOS, WAN port comes up, DHCP succeeds).  See **Firmware** below for the u-boot pin that was required.
+
+An earlier attempt (commit `ea08d46`) switched to the **upstream** `linux_7_1` from nixpkgs with a hand-written `structuredExtraConfig`; the frank-w vendor kernel + defconfig is used instead because the upstream generic arm64 `defconfig` does not build the MT7988 boot-critical drivers built-in, and reconstructing that `=y` set by hand was less reliable than reusing frank-w's curated defconfig.
+
+
+## Firmware
+
+**u-boot and ATF are deliberately pinned to older versions** because the nixpkgs defaults (on the pin that provides `linux_7_1`) regress MT7988 boot — the board shows no LED activity and no serial output, i.e. it fails at or before ATF bl2 / u-boot, before the kernel runs.
+
+| Component | Pinned value | nixpkgs default on this pin |
+|---|---|---|
+| u-boot | `2025.07` (denx release) | `2026.04` |
+| ATF (`arm-trusted-firmware`, mtk-openwrt) | `2.12.0-mtk` @ `e0907706` (2025-03-12) — same as nixpkgs default | `2.12.0-mtk` @ `e0907706` |
+
+The regression is **u-boot 2026.04**, not ATF and not the kernel:
+
+- `bpi-r4-linux-6.12.17` (old pin → u-boot 2025.01 + ATF 2.10 + frank-w 6.12 kernel) **boots**.
+- The 7.1 branch on the current pin (u-boot 2026.04 + ATF 2.12 + frank-w 7.1 kernel) did **not** boot — no LED, no serial output (fails before the kernel runs).
+- **nakato/nixos-sbc main boots on hardware** with ATF `2.12.0-mtk` (`e0907706` — identical to the failing branch) + u-boot `2025.07` + the older `net.h` MAC patch.  This exonerates ATF 2.12 and isolates the regression to u-boot 2026.04 (and/or its rewritten `net-common.h` MAC patch).
+
+Because `linux_7_1` does not exist on the old nixpkgs pin, the pin cannot simply be reverted; u-boot is source-pinned to the proven 2025.07 release within the current pin instead.  ATF is left at the nixpkgs default (2.12.0-mtk).  Re-evaluate u-boot 2026.04+ when upstream settles on MT7988; the failing MAC patch will need porting to `net-common.h` at that point.
+
+The MAC-address u-boot patch (`mt7988-persistent-mac-from-cpu-uid.patch`) is the older `net.h` / `board_init` variant (identical to nakato main and the 6.12 branch), which applies to u-boot ≤ 2025.x.
 
 
 The project maintainer currently does not have access to the hardware.
